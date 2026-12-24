@@ -28,6 +28,7 @@ details{border:1px solid var(--l);border-radius:4px;padding:10px;margin:10px 0}s
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
+const AUTH=new URLSearchParams(location.hash.slice(1)+'&'+location.search.slice(1));
 const MAX=50*1048576,mb=n=>(n/1048576).toFixed(1)+' MB';
 const $=s=>document.querySelector(s),uid=()=>crypto.randomUUID(),T=['mangas','volumes','chapters','progress'];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -59,7 +60,7 @@ const cloud={
 };
 let db=local;
 const bc=new BroadcastChannel('vault');
-async function load(){for(const t of T)D[t]=await db.all(t);render()}
+async function load(){const src=db,n={};for(const t of T)n[t]=await src.all(t);if(src!==db)return;D=n;render()}
 async function save(t,...rows){await db.put(t,rows);bc.postMessage(1)}
 const M=id=>D.mangas.find(x=>x.id===id),C=id=>D.chapters.find(x=>x.id===id);
 const chs=mid=>D.chapters.filter(c=>c.manga_id===mid).sort(by);
@@ -181,13 +182,13 @@ function volView(v){
 /* Portadas de tomo: primera página del primer capítulo, una por una */
 let covering=false;const failed=new Set();
 async function volumeCovers(){
- if(covering)return;covering=true;
+ if(covering)return;covering=true;const src=db;
  try{for(const {id} of [...D.volumes]){
   const v=D.volumes.find(x=>x.id===id);if(!v||(v.cover_path&&!v.cover_src))continue;
   const c=chs(v.manga_id).find(c=>c.volume_id===id);if(!c||v.cover_src===c.id||failed.has(c.id))continue;
   try{const doc=await openDoc(c),img=await createImageBitmap(toBlob(await doc.get(0))),cv=document.createElement('canvas');
    cv.width=Math.min(400,img.width);cv.height=img.height*cv.width/img.width;cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-   const path=v.manga_id+'/vol-'+uid();await db.up(path,toBlob(cv.toDataURL('image/jpeg',.85)));
+   if(src!==db)break;const path=v.manga_id+'/vol-'+uid();await db.up(path,toBlob(cv.toDataURL('image/jpeg',.85)));
    const now=D.volumes.find(x=>x.id===id);if(!now||(now.cover_path&&!now.cover_src)){await db.rm(path);continue}
    const old=now.cover_path;now.cover_path=path;now.cover_src=c.id;await save('volumes',now);if(old)await db.rm(old);render();
   }catch(e){failed.add(c.id);say('Portada de '+v.name+': '+e.message)}
@@ -203,7 +204,7 @@ const views={
  Tomos:()=>'<h2>Tomos</h2>'+(D.volumes.length?`<div class="grid">${D.mangas.map(m=>vols(m.id).map(v=>vcard(v,esc(m.title)+', ')).join('')).join('')}</div>`:'<p class="m">Aún no hay tomos. Se crean al importar.</p>'),
  Almacenamiento:()=>`<h2>Almacenamiento</h2><p>${D.mangas.length} mangas, ${D.chapters.length} capítulos, ${(D.chapters.reduce((s,c)=>s+(c.size||0),0)/1048576).toFixed(1)} MB en archivos.</p><p class="m">${user?'Guardado en Supabase.':'Guardado solo en este navegador. Si borras sus datos, se pierde.'}</p><div class="row"><button data-a="persist">Proteger datos locales</button>${user?'<button data-a="migrate">Subir biblioteca local a la nube</button>':''}</div>`,
  Configuración:()=>`<h2>Configuración</h2><p class="m">Datos de tu proyecto Supabase (Project Settings, API). Usa la clave anon o publishable, nunca service_role.</p><input id="url" placeholder="https://xxxx.supabase.co" value="${esc(cfg().url)}" style="width:100%"><div class="row"><input id="key" placeholder="Clave anon / publishable" value="${esc(cfg().key)}" style="width:100%"></div><button data-a="cfg">Guardar conexión</button>
- ${sb?(user?`<p>Sesión: ${esc(user.email)}</p><button data-a="out">Cerrar sesión</button>`:`<div class="row"><input id="em" type="email" placeholder="Correo"><input id="pw" type="password" placeholder="Contraseña"><button class="p" data-a="in">Entrar</button><button data-a="signup">Crear cuenta</button></div>`):''}`
+ ${sb?(user?`<p>Sesión: ${esc(user.email)}</p><button data-a="out">Cerrar sesión</button>`:`<div class="row"><input id="em" type="email" placeholder="Correo"><input id="pw" type="password" placeholder="Contraseña"><button class="p" data-a="in">Entrar</button><button data-a="signup">Crear cuenta</button><button data-a="eye">Ver contraseña</button><button data-a="forgot">Olvidé mi contraseña</button></div>`):''}`
 };
 function render(){
  const h=location.hash.slice(1),v=h.startsWith('tomo=')&&D.volumes.find(x=>x.id===h.slice(5)),m=v?M(v.manga_id):h.startsWith('manga=')&&M(h.slice(6));
@@ -220,128 +221,4 @@ let R=null;
 async function openDoc(c){
  const blob=await db.get(c.file_path),buf=await blob.arrayBuffer(),img=/\.(jpe?g|png|gif|webp|avif)$/i;
  if(c.kind==='pdf'){
-  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-  const d=await pdfjsLib.getDocument({data:buf,isEvalSupported:false}).promise;
-  return {n:d.numPages,get:async i=>{const p=await d.getPage(i+1),v=p.getViewport({scale:Math.min(2.5,1400/p.getViewport({scale:1}).width)}),cv=document.createElement('canvas');cv.width=v.width;cv.height=v.height;await p.render({canvasContext:cv.getContext('2d'),viewport:v}).promise;return cv.toDataURL('image/jpeg',.9)}};
- }
- let names,read;
- if(c.kind==='cbz'){const z=await JSZip.loadAsync(buf);names=Object.keys(z.files);read=n=>z.files[n].async('blob')}
- else{
-  const base='https://cdn.jsdelivr.net/npm/node-unrar-js@2.0.2';
-  const {createExtractorFromData}=await import(base+'/+esm');
-  const x=await createExtractorFromData({wasmBinary:await(await fetch(base+'/esm/js/unrar.wasm')).arrayBuffer(),data:buf});
-  names=[...x.getFileList().fileHeaders].map(f=>f.name);
-  read=async n=>new Blob([[...x.extract({files:[n]}).files][0].extraction]);
- }
- names=names.filter(n=>img.test(n)&&!n.includes('__MACOSX')).sort(natural);
- return {n:names.length,get:async i=>dataURL(new Blob([await read(names[i])],{type:'image/'+names[i].split('.').pop().toLowerCase().replace('jpg','jpeg')}))};
-}
-async function read(id){
- closeReader();const c=C(id);if(!c)return;
- const me=R={c,cache:[],zoom:100,i:0,vert:localStorage.vaultVert!=='0'};
- $('#rd').style.display='flex';$('#pg').textContent='Abriendo…';$('#bar').innerHTML='<button data-a="close">Cerrar</button>';
- try{me.doc=await openDoc(c);if(R!==me)return;if(!me.doc.n)throw Error('El archivo no tiene páginas');
-  if(c.pages!==me.doc.n){c.pages=me.doc.n;await save('chapters',c)}
-  me.i=Math.min(D.progress.find(p=>p.id===id)?.page||0,me.doc.n-1);draw();
- }catch(e){$('#pg').textContent='No se pudo abrir: '+e.message}
-}
-const page=(r,i)=>r.cache[i]??=r.doc.get(i);
-let obs,pt;
-function mark(i){const r=R;r.i=i;$('#num')&&($('#num').textContent=`${i+1}/${r.doc.n}`);clearTimeout(pt);pt=setTimeout(()=>{let p=D.progress.find(x=>x.id===r.c.id);if(!p){p={id:r.c.id};D.progress.push(p)}p.page=i;save('progress',p).catch(e=>say(e.message))},700)}
-function draw(){
- const r=R,o=ordered(r.c.manga_id),k=o.findIndex(c=>c.id===r.c.id),v=D.volumes.find(v=>v.id===r.c.volume_id);
- const b=(a,t,off)=>`<button data-a="${a}" ${off?'disabled':''}>${t}</button>`;
- $('#bar').innerHTML=b('close','Cerrar')+`<select id="jump">${o.map(c=>`<option value="${c.id}" ${c.id===r.c.id?'selected':''}>${esc((D.volumes.find(x=>x.id===c.volume_id)?.name||'Sin tomo')+': '+c.label)}</option>`).join('')}</select>`+b('pc','Cap. anterior',k<1)+b('prev','‹')+'<span id="num"></span>'+b('next','›')+b('nc','Cap. siguiente',k===o.length-1)+b('vert',r.vert?'Por página':'Vertical')+b('zo','−')+b('zi','+')+b('full','Pantalla completa')+b('usec','Usar como portada');
- const g=$('#pg');obs?.disconnect();g.innerHTML='';
- const add=i=>{const im=new Image();im.dataset.i=i;im.style.width=r.zoom+'%';im.style.maxWidth=r.zoom>100?'none':'800px';g.append(im);return im};
- const fill=async im=>{im.src||(im.src=await page(r,+im.dataset.i))};
- if(!r.vert){fill(add(r.i));g.scrollTo(0,0)}
- else{
-  obs=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&fill(e.target)),{root:g,rootMargin:'800px'});
-  for(let i=0;i<r.doc.n;i++)obs.observe(add(i));
-  g.children[r.i].scrollIntoView();
- }
- mark(r.i);
-}
-$('#pg').addEventListener('scroll',()=>{if(!R?.vert||!R.doc)return;const g=$('#pg'),mid=g.getBoundingClientRect().top+g.clientHeight/3;const el=[...g.children].find(e=>e.getBoundingClientRect().bottom>mid);if(el&&+el.dataset.i!==R.i)mark(+el.dataset.i)});
-function closeReader(){obs?.disconnect();R=null;$('#rd').style.display='none'}
-const go=d=>{const r=R;if(!r?.doc)return;const i=r.i+d;if(i<0||i>=r.doc.n)return chapter(d);r.i=i;r.vert?($('#pg').children[i].scrollIntoView(),mark(i)):draw()};
-const chapter=d=>{const o=ordered(R.c.manga_id),c=o[o.findIndex(x=>x.id===R.c.id)+d];if(c)location.hash='read='+c.id};
-
-/* ---------- Acciones ---------- */
-async function swap(table,list,id,d){const i=list.findIndex(x=>x.id===id),a=list[i],b=list[i+d];if(!b)return;[a.position,b.position]=[b.position,a.position];if(a.position===b.position)a.position+=d/100;await save(table,a,b)}
-async function removeChapter(c){await db.del('progress',c.id);await db.del('chapters',c.id);await db.rm(c.file_path)}
-async function act(a,id){
- const c=C(id),m=M(id),v=D.volumes.find(x=>x.id===id);let t;
- if(a==='tab'){tab=id;if(location.hash)location.hash='';return render()}
- if(a==='open'){location.hash='manga='+id;return}
- if(a==='back'){location.hash='';return}
- if(a==='vol'){location.hash='tomo='+id;return}
- if(a==='selmode'){sel=sel?null:new Set();return render()}
- if(a==='pick'){sel.has(id)?sel.delete(id):sel.add(id);return render()}
- if(a==='merge'){
-  const l=D.volumes.filter(x=>sel.has(x.id)).sort(by);if(l.length<2)return say('Elige al menos dos tomos');
-  const to=l[0],nums=l.map(x=>x.name.match(/\d+(-\d+)?/)?.[0]),def=nums.every(Boolean)?`Tomo ${nums[0].split('-')[0]}-${nums.at(-1).split('-').pop()}`:to.name;
-  const name=await ask('Nombre del tomo unido',def);if(!name)return;
-  const moved=ordered(to.manga_id).filter(c=>sel.has(c.volume_id));moved.forEach((c,i)=>{c.volume_id=to.id;c.manual=true;c.position=i+1});
-  to.name=name;to.auto=false;await save('volumes',to);await save('chapters',...moved);
-  for(const x of l.slice(1)){await db.del('volumes',x.id);if(x.cover_path)await db.rm(x.cover_path)}
-  sel=null}
- if(a==='vauto'){v.cover_path=null;v.cover_src=null;failed.clear();await save('volumes',v)}
- if(a==='read'){location.hash='read='+id;return}
- if(a==='close'){location.hash=R.c.volume_id?'tomo='+R.c.volume_id:'manga='+R.c.manga_id;return}
- if(a==='prev')return go(-1);if(a==='next')return go(1);if(a==='pc')return chapter(-1);if(a==='nc')return chapter(1);
- if(a==='vert'){R.vert=!R.vert;localStorage.vaultVert=R.vert?'1':'0';return draw()}
- if(a==='zi'||a==='zo'){R.zoom=Math.max(50,Math.min(300,R.zoom+(a==='zi'?25:-25)));return draw()}
- if(a==='full')return document.fullscreenElement?document.exitFullscreen():$('#rd').requestFullscreen();
- if(a==='usec'){const u=await page(R,R.i);return setCover(M(R.c.manga_id),toBlob(u))}
- if(a==='import'){const f=[...$('#files').files];return f.length?importFiles(f,$('#ttl').value):say('Elige al menos un archivo')}
- if(a==='cfg'){localStorage.vaultCfg=JSON.stringify({url:$('#url').value.trim(),key:$('#key').value.trim()});return location.reload()}
- if(a==='in'||a==='signup'){const cr={email:$('#em').value,password:$('#pw').value};const d=ok(await(a==='in'?sb.auth.signInWithPassword(cr):sb.auth.signUp(cr)));return d.session?location.reload():say('Revisa tu correo para confirmar la cuenta')}
- if(a==='out'){await sb.auth.signOut();return location.reload()}
- if(a==='persist')return say(await navigator.storage.persist()?'Datos protegidos':'El navegador no concedió la protección');
- if(a==='migrate'){
-  const skip=new Set((await local.all('chapters')).filter(x=>x.size>MAX).map(x=>x.id));
-  for(const tb of T){const rows=await local.all(tb);for(const r of rows){if((tb==='chapters'||tb==='progress')&&skip.has(r.id))continue;for(const p of [r.file_path,r.cover_path,r.default_cover_path])if(p){say('Subiendo '+p,true);const b=await local.get(p);if(b)await cloud.up(p,b)}await cloud.put(tb,[r])}}
-  say(skip.size?`Biblioteca subida. ${skip.size} capítulos de más de 50 MB quedaron solo en este dispositivo`:'Biblioteca subida',skip.size);return load()}
- if(a==='up'||a==='down'){await swap('chapters',chs(c.manga_id).filter(x=>x.volume_id===c.volume_id),id,a==='up'?-1:1)}
- if(a==='vup'||a==='vdown')await swap('volumes',vols(v.manga_id),id,a==='vup'?-1:1);
- if(a==='ren'&&(t=await ask('Nombre del capítulo',c.label))){c.label=t;await save('chapters',c)}
- if(a==='vren'&&(t=await ask('Nombre del tomo',v.name))){v.name=t;v.auto=false;await save('volumes',v)}
- if(a==='title'&&(t=await ask('Título',m.title))){m.title=t;await save('mangas',m)}
- if(a==='newv'&&(t=await ask('Nombre del tomo'))){const nid=uid();await save('volumes',{id:nid,manga_id:id,name:t,position:Math.max(0,...vols(id).map(x=>x.position))+1,auto:false,special:await yes('¿Es un tomo especial?')});location.hash='tomo='+nid}
- if(a==='regroup'){m.per_volume=Math.max(1,+$('#per').value||4);await save('mangas',m);await group(id)}
- if(a==='defc'){m.cover_path=null;await save('mangas',m);await autoCover(m)}
- if(a==='nocov'){m.cover_path='';await save('mangas',m)}
- if(a==='vdel'&&await yes('Los capítulos quedarán sin asignar. ¿Eliminar tomo?')){const l=D.chapters.filter(x=>x.volume_id===id);l.forEach(x=>{x.volume_id=null;x.manual=true});await save('chapters',...l);await db.del('volumes',id);if(v.cover_path)await db.rm(v.cover_path);location.hash='manga='+v.manga_id}
- if(a==='delc'&&await yes('¿Borrar este capítulo y su archivo?'))await removeChapter(c);
- if(a==='delm'&&await yes('¿Borrar el manga y todos sus archivos?')){
-  for(const x of chs(id))await removeChapter(x);for(const x of vols(id)){await db.del('volumes',x.id);if(x.cover_path)await db.rm(x.cover_path)}
-  for(const p of [m.cover_path,m.default_cover_path])if(p)await db.rm(p);await db.del('mangas',id);location.hash=''}
- bc.postMessage(1);await load();
-}
-const fail=e=>say('Error: '+e.message);
-document.addEventListener('click',e=>{const x=e.target.closest('[data-a]');if(x){x.blur();act(x.dataset.a,x.dataset.id).catch(fail)}});
-document.addEventListener('change',e=>{const x=e.target,d=x.dataset;
- if(x.id==='jump')location.hash='read='+x.value;
- if(d.up&&x.files[0])setCover(M(d.up),x.files[0]).catch(fail);
- if(d.vup&&x.files[0]){const v=D.volumes.find(y=>y.id===d.vup),old=v.cover_path,path=v.manga_id+'/vol-'+uid();db.up(path,x.files[0]).then(()=>{v.cover_path=path;v.cover_src=null;return save('volumes',v)}).then(()=>old&&db.rm(old)).then(load).catch(fail)}
- if(d.addv&&x.files.length){const v=D.volumes.find(y=>y.id===d.addv);importFiles([...x.files],M(v.manga_id).title,v.id).catch(fail)}
- if(d.pull&&x.value){const c=C(x.value);c.volume_id=d.pull;c.manual=true;x.blur();save('chapters',c).then(load).catch(fail)}
- if(d.move){const c=C(d.move);c.volume_id=x.value||null;c.manual=true;x.blur();save('chapters',c).then(load).catch(fail)}
-});
-document.addEventListener('keydown',e=>{if(R&&e.key==='ArrowRight')go(1);if(R&&e.key==='ArrowLeft')go(-1)});
-function route(){const h=location.hash.slice(1);if(h.startsWith('read='))read(h.slice(5)).catch(fail);else{closeReader();sel=null;render();scrollTo(0,0)}}
-addEventListener('hashchange',route);
-let rt;const refresh=()=>{clearTimeout(rt);rt=setTimeout(()=>load().catch(fail),600)};
-bc.onmessage=refresh;
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&idb)refresh()});
-(async()=>{
- const o=indexedDB.open('pirates-vault',1);o.onupgradeneeded=()=>[...T,'files'].forEach(t=>o.result.createObjectStore(t,{keyPath:'id'}));idb=await req(o);
- const {url,key}=cfg();
- if(url&&key)try{sb=supabase.createClient(url,key);user=(await sb.auth.getSession()).data.session?.user;
-  if(user){db=cloud;sb.channel('vault').on('postgres_changes',{event:'*',schema:'public'},refresh).subscribe()}}catch(e){fail(e)}
- try{await load()}catch(e){fail(e);render()}
- route();
-})();
-</script></body></html>
+  pdfjsLib.GlobalWorkerOptions.workerSrc='htt

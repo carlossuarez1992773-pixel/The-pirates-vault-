@@ -197,6 +197,7 @@ async function volumeCovers(){
 /* Conexión a Supabase. Pega tu Publishable key entre las comillas (nunca la Secret key) */
 const SB_URL='https://wtssczirpxjqmmnbftpa.supabase.co';
 const SB_KEY='sb_publishable_Dx_EpC2s3pZjMJ6F87ppyw_P04V1tCF';
+const APP_URL='https://carlossuarez1992773-pixel.github.io/The-pirates-vault-/';
 const cfg=()=>{let s={};try{s=JSON.parse(localStorage.vaultCfg||'{}')}catch{}return SB_KEY?{url:SB_URL,key:SB_KEY}:{url:s.url||SB_URL,key:s.key||''}};
 const views={
  Biblioteca:cards,
@@ -219,6 +220,4 @@ function render(){
 /* ---------- Lector ---------- */
 let R=null;
 async function openDoc(c){
- const blob=await db.get(c.file_path),buf=await blob.arrayBuffer(),img=/\.(jpe?g|png|gif|webp|avif)$/i;
- if(c.kind==='pdf'){
-  pdfjsLib.GlobalWorkerOptions.workerSrc='htt
+ const blob=await db.get(c.file_path),buf=await blob.arrayBuffer(),img=/\.(jpe?g|png|gif|
